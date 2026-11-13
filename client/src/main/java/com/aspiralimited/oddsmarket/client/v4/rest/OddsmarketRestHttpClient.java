@@ -15,7 +15,9 @@ import com.aspiralimited.oddsmarket.api.v4.rest.dto.period.SportPeriodsDto;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -25,10 +27,13 @@ import java.util.Collection;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
+import java.util.zip.GZIPInputStream;
 
 import static com.fasterxml.jackson.databind.DeserializationFeature.READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE;
 
 public class OddsmarketRestHttpClient {
+    private static final String GZIP_ENCODING = "gzip";
+
     private final String baseUrlMst;
     private final String baseUrlLivePrematch;
     private final HttpClient httpClient;
@@ -119,8 +124,8 @@ public class OddsmarketRestHttpClient {
     private <T> CompletableFuture<T> getGenericJsonEndpoint(String uri, TypeReference<T> typeReference) {
         return get(uri, "application/json")
                 .thenApply(response -> {
+                    byte[] body = decodedBody(response);
                     if (response.statusCode() == 200) {
-                        byte[] body = response.body();
                         try {
                             return objectMapper.readValue(body, typeReference);
                         } catch (IOException e) {
@@ -128,7 +133,7 @@ public class OddsmarketRestHttpClient {
                         }
                     } else {
                         throw new RuntimeException("Invalid HTTP response code: " + response.statusCode()
-                                + "; Response body: " + new String(response.body())
+                                + "; Response body: " + new String(body)
                                 + "; Request URI: " + response.uri());
                     }
                 });
@@ -137,12 +142,12 @@ public class OddsmarketRestHttpClient {
     private CompletableFuture<String> getGenericTextEndpoint(String uri) {
         return get(uri, "text/plain")
                 .thenApply(response -> {
+                    byte[] body = decodedBody(response);
                     if (response.statusCode() == 200) {
-                        byte[] body = response.body();
                         return new String(body);
                     } else {
                         throw new RuntimeException("Invalid HTTP response code: " + response.statusCode()
-                                + "; Response body: " + new String(response.body())
+                                + "; Response body: " + new String(body)
                                 + "; Request URI: " + response.uri());
                     }
                 });
@@ -153,7 +158,23 @@ public class OddsmarketRestHttpClient {
         HttpRequest request = HttpRequest.newBuilder()
                 .GET()
                 .header("Accept", accept)
+                .header("Accept-Encoding", GZIP_ENCODING)
                 .uri(URI.create(url)).build();
         return httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofByteArray());
+    }
+
+    private static byte[] decodedBody(HttpResponse<byte[]> response) {
+        byte[] body = response.body();
+        boolean gzipped = response.headers().firstValue("Content-Encoding")
+                .map(encoding -> encoding.trim().equalsIgnoreCase(GZIP_ENCODING))
+                .orElse(false);
+        if (!gzipped || body.length == 0) {
+            return body;
+        }
+        try (GZIPInputStream gzipInputStream = new GZIPInputStream(new ByteArrayInputStream(body))) {
+            return gzipInputStream.readAllBytes();
+        } catch (IOException e) {
+            throw new UncheckedIOException("Error decompressing gzip response body. Request URI: " + response.uri(), e);
+        }
     }
 }

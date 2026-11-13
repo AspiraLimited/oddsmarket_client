@@ -19,7 +19,9 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import java.io.ByteArrayOutputStream;
 import java.util.List;
+import java.util.zip.GZIPOutputStream;
 
 class OddsmarketRestHttpClientTest {
     static final int WIREMOCK_PORT = 33456;
@@ -164,6 +166,35 @@ class OddsmarketRestHttpClientTest {
     }
 
     @SneakyThrows
+    @Test
+    void shouldRequestGzipEncodedResponse() {
+        makeWiremockStub("/v4/sports", "/rest-response-samples/sports.json");
+
+        oddsmarketRestHttpClient.getSports().get();
+
+        WireMock.verify(WireMock.getRequestedFor(WireMock.urlEqualTo("/v4/sports"))
+                .withHeader("Accept-Encoding", WireMock.equalTo("gzip")));
+    }
+
+    @SneakyThrows
+    @Test
+    void shouldDecompressGzipEncodedJsonResponse() {
+        makeGzipWiremockStub("/v4/bookmakers", "/rest-response-samples/bookmakers.json", "application/json");
+
+        List<BookmakerDto> actual = oddsmarketRestHttpClient.getBookmakers().get();
+        Assertions.assertFalse(actual.isEmpty());
+    }
+
+    @SneakyThrows
+    @Test
+    void shouldDecompressGzipEncodedTextResponse() {
+        makeGzipWiremockStub("/v4/periodName?identifier=0&sportId=6", "/rest-response-samples/periodName.txt", "text/plain");
+
+        String actual = oddsmarketRestHttpClient.getPeriodName((short) 0, (short) 6).get();
+        Assertions.assertEquals("regular time", actual);
+    }
+
+    @SneakyThrows
     private void makeWiremockStub(String url, String filename) {
         byte[] body = getClass().getResourceAsStream(filename).readAllBytes();
         WireMock.stubFor(
@@ -173,6 +204,25 @@ class OddsmarketRestHttpClientTest {
                                         .withStatus(200)
                                         .withHeader("Content-Type", "application/json")
                                         .withBody(body)
+                        )
+        );
+    }
+
+    @SneakyThrows
+    private void makeGzipWiremockStub(String url, String filename, String contentType) {
+        byte[] body = getClass().getResourceAsStream(filename).readAllBytes();
+        ByteArrayOutputStream compressed = new ByteArrayOutputStream();
+        try (GZIPOutputStream gzipOutputStream = new GZIPOutputStream(compressed)) {
+            gzipOutputStream.write(body);
+        }
+        WireMock.stubFor(
+                WireMock.get(url)
+                        .willReturn(
+                                WireMock.aResponse()
+                                        .withStatus(200)
+                                        .withHeader("Content-Type", contentType)
+                                        .withHeader("Content-Encoding", "gzip")
+                                        .withBody(compressed.toByteArray())
                         )
         );
     }
