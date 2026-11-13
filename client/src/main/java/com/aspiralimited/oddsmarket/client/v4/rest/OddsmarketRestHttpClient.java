@@ -174,7 +174,8 @@ public class OddsmarketRestHttpClient {
         try (GZIPInputStream gzipInputStream = new GZIPInputStream(new ByteArrayInputStream(body))) {
             return gzipInputStream.readAllBytes();
         } catch (IOException e) {
-            throw new UncheckedIOException("Error decompressing gzip response body. Request URI: " + response.uri(), e);
+            throw new UncheckedIOException("Error decompressing gzip response body. HTTP response code: " + response.statusCode()
+                    + "; Request URI: " + response.uri(), e);
         }
     }
 }

@@ -13,14 +13,19 @@ import com.aspiralimited.oddsmarket.api.v4.rest.dto.period.SportPeriodsDto;
 import com.aspiralimited.oddsmarket.client.v4.rest.OddsmarketRestHttpClient;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.WireMock;
+import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 import lombok.SneakyThrows;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayOutputStream;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.concurrent.ExecutionException;
 import java.util.zip.GZIPOutputStream;
 
 class OddsmarketRestHttpClientTest {
@@ -32,7 +37,7 @@ class OddsmarketRestHttpClientTest {
 
     @BeforeAll
     static void setup() {
-        wireMockServer = new WireMockServer(WIREMOCK_PORT);
+        wireMockServer = new WireMockServer(WireMockConfiguration.options().port(WIREMOCK_PORT).gzipDisabled(true));
         wireMockServer.start();
         WireMock.configureFor(WIREMOCK_PORT);
     }
@@ -40,6 +45,11 @@ class OddsmarketRestHttpClientTest {
     @AfterAll
     static void cleanup() {
         wireMockServer.stop();
+    }
+
+    @BeforeEach
+    void resetStubsAndRequestJournal() {
+        WireMock.reset();
     }
 
     @SneakyThrows
@@ -172,7 +182,7 @@ class OddsmarketRestHttpClientTest {
 
         oddsmarketRestHttpClient.getSports().get();
 
-        WireMock.verify(WireMock.getRequestedFor(WireMock.urlEqualTo("/v4/sports"))
+        WireMock.verify(1, WireMock.getRequestedFor(WireMock.urlEqualTo("/v4/sports"))
                 .withHeader("Accept-Encoding", WireMock.equalTo("gzip")));
     }
 
@@ -194,37 +204,73 @@ class OddsmarketRestHttpClientTest {
         Assertions.assertEquals("regular time", actual);
     }
 
-    @SneakyThrows
+    @Test
+    void shouldDecodeGzipEncodedErrorResponseBody() {
+        byte[] errorBody = "{\"error\":\"internal\"}".getBytes(StandardCharsets.UTF_8);
+        makeGzipWiremockStub("/v4/markets", 500, errorBody, "application/json");
+
+        ExecutionException exception = Assertions.assertThrows(ExecutionException.class,
+                () -> oddsmarketRestHttpClient.getMarkets().get());
+
+        String message = exception.getCause().getMessage();
+        Assertions.assertTrue(message.contains("Invalid HTTP response code: 500"), message);
+        Assertions.assertTrue(message.contains("{\"error\":\"internal\"}"), message);
+    }
+
+    @Test
+    void shouldReportHttpStatusWhenGzipEncodedBodyIsMalformed() {
+        byte[] notGzip = "<html>Bad Gateway</html>".getBytes(StandardCharsets.UTF_8);
+        makeGzipHeaderWiremockStub("/v4/markets", 502, notGzip, "text/html");
+
+        ExecutionException exception = Assertions.assertThrows(ExecutionException.class,
+                () -> oddsmarketRestHttpClient.getMarkets().get());
+
+        Throwable cause = exception.getCause();
+        Assertions.assertTrue(cause instanceof UncheckedIOException, String.valueOf(cause));
+        Assertions.assertTrue(cause.getMessage().contains("HTTP response code: 502"), cause.getMessage());
+    }
+
     private void makeWiremockStub(String url, String filename) {
-        byte[] body = getClass().getResourceAsStream(filename).readAllBytes();
         WireMock.stubFor(
                 WireMock.get(url)
                         .willReturn(
                                 WireMock.aResponse()
                                         .withStatus(200)
                                         .withHeader("Content-Type", "application/json")
+                                        .withBody(readResource(filename))
+                        )
+        );
+    }
+
+    private void makeGzipWiremockStub(String url, String filename, String contentType) {
+        makeGzipWiremockStub(url, 200, readResource(filename), contentType);
+    }
+
+    @SneakyThrows
+    private void makeGzipWiremockStub(String url, int status, byte[] body, String contentType) {
+        ByteArrayOutputStream compressed = new ByteArrayOutputStream();
+        try (GZIPOutputStream gzipOutputStream = new GZIPOutputStream(compressed)) {
+            gzipOutputStream.write(body);
+        }
+        makeGzipHeaderWiremockStub(url, status, compressed.toByteArray(), contentType);
+    }
+
+    private void makeGzipHeaderWiremockStub(String url, int status, byte[] body, String contentType) {
+        WireMock.stubFor(
+                WireMock.get(url)
+                        .willReturn(
+                                WireMock.aResponse()
+                                        .withStatus(status)
+                                        .withHeader("Content-Type", contentType)
+                                        .withHeader("Content-Encoding", "gzip")
                                         .withBody(body)
                         )
         );
     }
 
     @SneakyThrows
-    private void makeGzipWiremockStub(String url, String filename, String contentType) {
-        byte[] body = getClass().getResourceAsStream(filename).readAllBytes();
-        ByteArrayOutputStream compressed = new ByteArrayOutputStream();
-        try (GZIPOutputStream gzipOutputStream = new GZIPOutputStream(compressed)) {
-            gzipOutputStream.write(body);
-        }
-        WireMock.stubFor(
-                WireMock.get(url)
-                        .willReturn(
-                                WireMock.aResponse()
-                                        .withStatus(200)
-                                        .withHeader("Content-Type", contentType)
-                                        .withHeader("Content-Encoding", "gzip")
-                                        .withBody(compressed.toByteArray())
-                        )
-        );
+    private byte[] readResource(String filename) {
+        return getClass().getResourceAsStream(filename).readAllBytes();
     }
 
 
