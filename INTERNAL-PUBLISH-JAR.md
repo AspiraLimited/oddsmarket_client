@@ -39,9 +39,10 @@ In the "password" property insert personal token which can be generated on follo
 
 1. Make required modifications to client, commit all of them to master
 2. Assign new `client` module version (multiple `pom.xml` edits). Version assignment rules are explained below. 
-3. Run `./deploy.sh`
+3. Run `./deploy.sh`. At the end it prints a reminder to create the GitHub release (step 4).
 4. Go to [GitHub releases](https://github.com/AspiraLimited/oddsmarket_client/releases), create release with 
 tag that equals to client version (fill release notes). [Help on release publishing](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository).
+Claude Code users can run the `/release` skill: it drafts the title and notes, and creates the release after confirmation.
 
 ## Client version assignment rules
 
